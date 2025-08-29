@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>simpleencode</title>
+<style>
+body { background:#111; color:#eee; font-family: monospace; padding:2rem; }
+textarea, input { width:100%; font-size:1.2rem; margin-bottom:1rem; }
+.output { font-size:1.4rem; white-space:pre-wrap; word-break:break-all; margin-bottom:1rem; }
+</style>
+</head>
+<body>
+
+<h2>simpleencode</h2>
+<textarea id="plaintext" placeholder="Type your secret message"></textarea>
+<input id="key" placeholder="Enter secret key" type="password"/>
+<button id="encryptBtn">Encrypt</button>
+<button id="decryptBtn">Decrypt</button>
+
+<div class="output" id="output"></div>
+
+<script>
+// Convert string to ArrayBuffer
+function str2ab(str) { return new TextEncoder().encode(str); }
+// Convert ArrayBuffer to string
+function ab2str(buf) { return new TextDecoder().decode(buf); }
+// Convert ArrayBuffer to Base64
+function ab2b64(buf) { return btoa(String.fromCharCode(...new Uint8Array(buf))); }
+// Convert Base64 to ArrayBuffer
+function b642ab(b64) { return Uint8Array.from(atob(b64), c=>c.charCodeAt(0)); }
+
+async function getKey(password) {
+  const enc = new TextEncoder();
+  const keyMaterial = await crypto.subtle.importKey(
+    "raw", enc.encode(password), "PBKDF2", false, ["deriveKey"]
+  );
+  return crypto.subtle.deriveKey(
+    {name:"PBKDF2", salt: enc.encode("staticSalt"), iterations: 100000, hash: "SHA-256"},
+    keyMaterial,
+    {name:"AES-GCM", length:256},
+    false,
+    ["encrypt","decrypt"]
+  );
+}
+
+async function encryptText(plain, password) {
+  const key = await getKey(password);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const encrypted = await crypto.subtle.encrypt(
+    {name:"AES-GCM", iv},
+    key,
+    str2ab(plain)
+  );
+  return ab2b64(iv) + ':' + ab2b64(encrypted);
+}
+
+async function decryptText(ciphertext, password) {
+  const key = await getKey(password);
+  const [ivB64, dataB64] = ciphertext.split(':');
+  const iv = b642ab(ivB64);
+  const data = b642ab(dataB64);
+  const decrypted = await crypto.subtle.decrypt(
+    {name:"AES-GCM", iv},
+    key,
+    data
+  );
+  return ab2str(decrypted);
+}
+
+// Event listeners
+document.getElementById('encryptBtn').addEventListener('click', async () => {
+  const text = document.getElementById('plaintext').value;
+  const key = document.getElementById('key').value;
+  if(!text || !key) { alert("Enter text and key"); return; }
+  const encrypted = await encryptText(text, key);
+  document.getElementById('output').textContent = encrypted;
+});
+
+document.getElementById('decryptBtn').addEventListener('click', async () => {
+  const ciphertext = document.getElementById('output').textContent;
+  const key = document.getElementById('key').value;
+  if(!ciphertext || !key) { alert("Enter ciphertext and key"); return; }
+  try {
+    const decrypted = await decryptText(ciphertext, key);
+    document.getElementById('output').textContent = decrypted;
+  } catch(e) {
+    alert("Decryption failed. Wrong key or corrupted data.");
+  }
+});
+</script>
+
+</body>
+</html>
